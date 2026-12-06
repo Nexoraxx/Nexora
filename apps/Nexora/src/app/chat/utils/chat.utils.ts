@@ -70,7 +70,7 @@ export function summary(msgType: string, content: unknown) {
     case E2EE:
       return "Tin nhắn được mã hoá đầu cuối";
     case "chat.photo":
-      return "[Hình ảnh]";
+      return c.title ? `[Hình ảnh] ${c.title}` : "[Hình ảnh]";
     case "chat.doodle":
       return "[Vẽ hình]";
     case "chat.location.new":

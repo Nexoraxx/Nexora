@@ -80,8 +80,19 @@ export function Content({
       );
     case "chat.photo":
     case "chat.gif":
-    case "chat.doodle":
-      return <Photo accountId={me} href={c.href} thumb={c.thumb} width={Number(params(c).width) || 0} height={Number(params(c).height) || 0} />;
+    case "chat.doodle": {
+      const photo = <Photo accountId={me} href={c.href} thumb={c.thumb} width={Number(params(c).width) || 0} height={Number(params(c).height) || 0} />;
+      // a single photo sent with text carries it as the caption, in title
+      if (!c.title) return photo;
+      return (
+        <div className="max-w-70">
+          {photo}
+          <div className="mt-1 whitespace-pre-wrap wrap-anywhere">
+            <RichText text={c.title} />
+          </div>
+        </div>
+      );
+    }
     case "chat.sticker":
       return <Img className="size-30" fallbackClassName="rounded-md" src={stickerImage(c.id, c.catId)} alt="sticker" icon={StickerIcon} />;
     case "chat.video.msg":

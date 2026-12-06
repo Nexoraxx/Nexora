@@ -1,10 +1,11 @@
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import {
   AlertCircleIcon,
   CheckIcon,
   ChevronLeftIcon,
   ChevronRightIcon,
   ClockIcon,
+  ImagePlusIcon,
   Loader2Icon,
   SearchIcon,
   SendIcon,
@@ -31,6 +32,13 @@ import { fold } from "@/shared/utils/text.utils";
 import { collator } from "@/app/contact/constants/group.constants";
 
 const OWN = "own";
+// as the server (MAX_IMAGES): photos per run, sent with every text
+const MAX_IMAGES = 10;
+// as the contact list: the first letter of the folded name, "#" when it isn't A–Z
+const letterOf = (f: Friend) => {
+  const c = fold(f.alias || f.displayName)[0]?.toUpperCase() ?? "#";
+  return /[A-Z]/.test(c) ? c : "#";
+};
 const OWN_NAME = "Tin tự soạn";
 
 const SPEED_OPTIONS: {
@@ -62,6 +70,22 @@ export function CreateRun({
   const [templateId, setTemplateId] = useState(OWN);
   const [body, setBody] = useState("");
   const [speed, setSpeed] = useState<Speed>("normal");
+  // photos sent with every text (one message: the photos, the text as caption)
+  const [images, setImages] = useState<File[]>([]);
+  const [imageUrls, setImageUrls] = useState<string[]>([]);
+  const imageInput = useRef<HTMLInputElement>(null);
+  const [dragging, setDragging] = useState(false);
+  useEffect(() => {
+    const urls = images.map((f) => URL.createObjectURL(f));
+    setImageUrls(urls);
+    return () => urls.forEach((u) => URL.revokeObjectURL(u));
+  }, [images]);
+  const addImages = (list: FileList | null) => {
+    const picked = [...(list ?? [])].filter((f) => f.type.startsWith("image/"));
+    if (images.length + picked.length > MAX_IMAGES) setNote(`Tối đa ${MAX_IMAGES} ảnh`);
+    setImages((prev) => [...prev, ...picked].slice(0, MAX_IMAGES));
+    if (imageInput.current) imageInput.current.value = "";
+  };
 
   // Recipient selection state
   const [friends, setFriends] = useState<Friend[]>([]);
@@ -69,6 +93,7 @@ export function CreateRun({
   const [loadingFriends, setLoadingFriends] = useState(false);
   const [selectedLabelId, setSelectedLabelId] = useState<number | null>(null);
   const [searchQuery, setSearchQuery] = useState("");
+  const [letter, setLetter] = useState<string | null>(null);
   const [picked, setPicked] = useState<string[]>([]);
 
   // Preview & execution state
@@ -140,7 +165,10 @@ export function CreateRun({
     : friends;
 
   const availableFriends = labelFilteredFriends.filter((f) => !f.isBlocked);
+  // the letters present in the tag's friends, A–Z then "#"
+  const letters = [...new Set(availableFriends.map(letterOf))].sort((a, b) => (a === "#" ? 1 : b === "#" ? -1 : a.localeCompare(b)));
   const shownFriends = availableFriends.filter((f) => {
+    if (letter && letters.includes(letter) && letterOf(f) !== letter) return false;
     if (!searchQuery.trim()) return true;
     const query = `${f.alias ?? ""} ${f.displayName} ${f.phoneNumber ?? ""}`;
     return fold(query).includes(fold(searchQuery.trim()));
@@ -182,7 +210,23 @@ export function CreateRun({
   const start = () => {
     setBusy(true);
     setNote(undefined);
-    api<{ id: number }>(base, "POST", { name, body, userIds: picked, speed })
+    const run = { name, body, userIds: picked, speed };
+    const request = async () => {
+      if (!images.length) return api<{ id: number }>(base, "POST", run);
+      // as the chat's attachments: "files" + their sizes in "dims"; the run as "data"
+      const form = new FormData();
+      form.append("data", JSON.stringify(run));
+      const dims = await Promise.all(
+        images.map(async (f) => {
+          form.append("files", f);
+          const bmp = await createImageBitmap(f).catch(() => null);
+          return bmp && { width: bmp.width, height: bmp.height };
+        }),
+      );
+      form.append("dims", JSON.stringify(dims));
+      return api<{ id: number }>(base, "POST", form);
+    };
+    request()
       .then((r) => onStarted(accountId, r.id))
       .catch((e) => {
         setNote(e.message);
@@ -423,6 +467,66 @@ export function CreateRun({
                 </div>
                 <VariableTextarea value={body} onChange={setBody} rows={5} />
               </div>
+
+              <div
+                onDragOver={(e) => {
+                  if (!e.dataTransfer.types.includes("Files")) return;
+                  e.preventDefault();
+                  setDragging(true);
+                }}
+                onDragLeave={(e) => !e.currentTarget.contains(e.relatedTarget as Node) && setDragging(false)}
+                onDrop={(e) => {
+                  e.preventDefault();
+                  setDragging(false);
+                  addImages(e.dataTransfer.files);
+                }}
+                className={cn("-m-2 p-2 rounded-xl transition-colors", dragging && "bg-primary/6 outline-2 outline-dashed outline-primary/40")}
+              >
+                <div className="flex items-baseline justify-between mb-1.5">
+                  <p className={cn(MUTED, "font-medium")}>Ảnh gửi kèm (không bắt buộc)</p>
+                  <span className="text-[11px] text-muted-foreground tabular-nums">
+                    {images.length}/{MAX_IMAGES}
+                  </span>
+                </div>
+                <input ref={imageInput} type="file" accept="image/jpeg,image/png,image/webp,image/gif" multiple hidden onChange={(e) => addImages(e.target.files)} />
+                <div className="flex flex-wrap gap-2">
+                  {imageUrls.map((url, i) => (
+                    <div key={url} className="group relative size-18 rounded-lg overflow-hidden ring-1 ring-border/60">
+                      <img src={url} alt={images[i]?.name} className="size-full object-cover" />
+                      <button
+                        type="button"
+                        aria-label={`Bỏ ảnh ${images[i]?.name ?? i + 1}`}
+                        title="Bỏ ảnh"
+                        onClick={() => setImages((prev) => prev.filter((_, j) => j !== i))}
+                        className="absolute top-1 right-1 grid size-5 place-items-center rounded-full bg-black/65 text-white cursor-pointer opacity-0 transition-opacity group-hover:opacity-100 focus-visible:opacity-100 focus-visible:outline-2 focus-visible:outline-white hover:bg-black/85"
+                      >
+                        <XIcon className="size-3" />
+                      </button>
+                    </div>
+                  ))}
+                  {images.length < MAX_IMAGES && (
+                    <button
+                      type="button"
+                      onClick={() => imageInput.current?.click()}
+                      className={cn(
+                        "flex flex-col items-center justify-center gap-1 rounded-lg border border-dashed border-border text-[11px] text-muted-foreground cursor-pointer transition-colors hover:border-primary/50 hover:text-primary hover:bg-primary/5 focus-visible:outline-2 focus-visible:outline-primary",
+                        images.length ? "size-18" : "h-18 w-full flex-row gap-2 text-xs",
+                      )}
+                    >
+                      <ImagePlusIcon className="size-4" />
+                      <span>{images.length ? "Thêm" : "Chọn ảnh hoặc kéo thả vào đây"}</span>
+                    </button>
+                  )}
+                </div>
+                {images.length > 0 && (
+                  <p className="text-[11px] leading-relaxed text-muted-foreground mt-1.5">
+                    {images.length === 1
+                      ? "Mỗi người nhận một tin: ảnh, nội dung trên làm chú thích bên dưới."
+                      : `Mỗi người nhận nội dung trên, rồi một album ${images.length} ảnh.`}{" "}
+                    Chat bật mã hoá đầu cuối không gửi được ảnh.
+                  </p>
+                )}
+              </div>
             </div>
           )}
 
@@ -501,6 +605,25 @@ export function CreateRun({
                 )}
               </div>
 
+              {/* A–Z: show only the friends whose name starts with a letter, then "Chọn tất cả" picks them */}
+              {letters.length > 1 && (
+                <div className="flex flex-wrap items-center gap-1 shrink-0">
+                  {[null, ...letters].map((l) => (
+                    <button
+                      key={l ?? "all"}
+                      type="button"
+                      onClick={() => setLetter(l === letter ? null : l)}
+                      className={cn(
+                        "min-w-6 h-6 px-1.5 rounded-md text-[11px] font-semibold cursor-pointer border transition-colors",
+                        letter === l ? "bg-primary text-primary-foreground border-primary" : "bg-muted/40 text-muted-foreground border-border/60 hover:bg-muted hover:text-foreground",
+                      )}
+                    >
+                      {l ?? "Tất cả"}
+                    </button>
+                  ))}
+                </div>
+              )}
+
               {/* Select All Bar */}
               {shownFriends.length > 0 && (
                 <div className="flex items-center justify-between rounded-xl bg-muted/40 border border-border/50 px-3 py-2 text-xs font-medium text-foreground shrink-0">
@@ -512,6 +635,8 @@ export function CreateRun({
                     <span>
                       {searchQuery.trim()
                         ? `Chọn tất cả kết quả tìm kiếm`
+                        : letter
+                        ? `Chọn tất cả tên bắt đầu bằng "${letter}"`
                         : activeLabel
                         ? `Chọn tất cả trong thẻ "${activeLabel.text}"`
                         : `Chọn tất cả danh sách bạn bè`}
@@ -622,9 +747,26 @@ export function CreateRun({
                   <span className="font-medium text-muted-foreground">Nội dung tin nhắn thực tế:</span>
                   <span className="text-[11px] text-muted-foreground font-mono">{new Blob([currentRecipient.text]).size} bytes</span>
                 </div>
-                <div className="relative rounded-2xl rounded-tl-sm bg-primary/8 border border-primary/20 p-4 text-[13px] leading-relaxed shadow-xs text-foreground whitespace-pre-wrap select-text max-h-[170px] overflow-y-auto">
-                  {currentRecipient.text}
-                </div>
+                {/* as Zalo delivers it: one photo carries the text as its caption; several come after the text as an album */}
+                {imageUrls.length === 1 ? (
+                  <div className="w-fit max-w-full overflow-hidden rounded-2xl rounded-tl-sm bg-primary/8 border border-primary/20 shadow-xs">
+                    <img src={imageUrls[0]} alt={images[0]?.name} className="block max-h-44 max-w-full object-contain" />
+                    <div className="p-3 text-[13px] leading-relaxed text-foreground whitespace-pre-wrap select-text max-h-[120px] overflow-y-auto">{currentRecipient.text}</div>
+                  </div>
+                ) : (
+                  <>
+                    <div className="relative rounded-2xl rounded-tl-sm bg-primary/8 border border-primary/20 p-4 text-[13px] leading-relaxed shadow-xs text-foreground whitespace-pre-wrap select-text max-h-[170px] overflow-y-auto">
+                      {currentRecipient.text}
+                    </div>
+                    {imageUrls.length > 1 && (
+                      <div className="grid w-fit grid-cols-3 gap-0.5 overflow-hidden rounded-2xl rounded-tl-sm">
+                        {imageUrls.map((url, i) => (
+                          <img key={url} src={url} alt={images[i]?.name} className="size-16 object-cover" />
+                        ))}
+                      </div>
+                    )}
+                  </>
+                )}
               </div>
 
               {/* Missing Variables Warnings */}
