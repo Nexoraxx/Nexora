@@ -425,6 +425,18 @@ CREATE TABLE IF NOT EXISTS bulk_send (
 );
 CREATE INDEX IF NOT EXISTS bulk_send_account ON bulk_send (accountId, createdAt);
 
+-- the photos sent with every text of a run (one Zalo message: photos + the text as caption); kept so a run paused by
+-- a restart still sends them when resumed
+CREATE TABLE IF NOT EXISTS bulk_send_image (
+  sendId INTEGER NOT NULL REFERENCES bulk_send(id) ON DELETE CASCADE,
+  seq INTEGER NOT NULL,
+  name TEXT NOT NULL,
+  data BLOB NOT NULL,
+  width INTEGER,
+  height INTEGER,
+  PRIMARY KEY (sendId, seq)
+);
+
 -- text: filled in for this person when the run was created. 'sending' is set before the Zalo call, so one found
 -- after a restart may or may not have gone out: it becomes 'unknown' and is never sent again
 CREATE TABLE IF NOT EXISTS bulk_send_recipient (

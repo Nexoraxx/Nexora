@@ -74,6 +74,13 @@ const setup = () => {
     sent.push({ to, text: req.text })
     return { msgId: `m-${to}` }
   })
+  // with photos: what reached Zalo, per recipient
+  const attached: { to: string; text: string; files: string[]; bytes: number[]; dims: unknown[] }[] = []
+  const sendAttachments = mock(async (_: string, to: string, req: { files: File[]; text: string; dims: unknown[] }) => {
+    outcome[to]?.()
+    attached.push({ to, text: req.text, files: req.files.map((f) => f.name), bytes: [...new Uint8Array(await req.files[0].arrayBuffer())], dims: req.dims })
+    return { msgIds: [`p-${to}`] }
+  })
   let online = true
   const zca = Object.assign(new EventEmitter(), {
     get: () => {
@@ -83,11 +90,11 @@ const setup = () => {
   }) as unknown as ZcaService
   const repo = new BulkSendRepository(db)
   const make = () => {
-    const s = new BulkSendService(repo, zca, { sendText } as unknown as IMessageService)
+    const s = new BulkSendService(repo, zca, { sendText, sendAttachments } as unknown as IMessageService)
     s.sleep = async () => {}
     return s
   }
-  return { db, repo, make, sent, outcome, setOnline: (v: boolean) => (online = v) }
+  return { db, repo, make, sent, attached, outcome, setOnline: (v: boolean) => (online = v) }
 }
 
 // the loop runs detached: let it finish its turns
@@ -193,4 +200,26 @@ test('speed: fast/normal/safe presets determine gaps and persist with the run', 
 
   const { id } = bulk.create('me', { name: 'fast run', body: 'Hi', userIds: ['a'], speed: 'fast' })
   expect(repo.state(id)?.speed).toBe('fast')
+})
+
+test('photos: stored with the run, sent with every text as its caption, kept across a restart', async () => {
+  const { db, repo, make, sent, attached } = setup()
+  const images = [
+    { name: 'a.png', data: new Uint8Array([1, 2, 3]), width: 40, height: 30 },
+    { name: 'b.jpg', data: new Uint8Array([4]), width: null, height: null },
+  ]
+  // as a restart leaves it: paused, the photos still in SQLite
+  const id = repo.create('me', 't', [{ userId: 'a', text: 'Hi An' }, { userId: 'b', text: 'Hi Bình' }], 'normal', images)
+  db.run(`UPDATE bulk_send SET state = 'paused' WHERE id = ?`, [id])
+  const bulk = make()
+  bulk.resume('me', id)
+  await settle()
+  expect(sent).toEqual([])
+  expect(attached).toEqual([
+    { to: 'a', text: 'Hi An', files: ['a.png', 'b.jpg'], bytes: [1, 2, 3], dims: [{ width: 40, height: 30 }, null] },
+    { to: 'b', text: 'Hi Bình', files: ['a.png', 'b.jpg'], bytes: [1, 2, 3], dims: [{ width: 40, height: 30 }, null] },
+  ])
+  expect(states(repo, id)).toEqual({ a: 'sent', b: 'sent' })
+  db.run(`DELETE FROM bulk_send WHERE id = ?`, [id])
+  expect(repo.images(id)).toEqual([])
 })

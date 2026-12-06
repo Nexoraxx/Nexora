@@ -1,6 +1,6 @@
 import type { Speed } from '../../constants/bulk-send.constant'
 import type { BulkSend, BulkSendState, BulkTemplate, Recipient, RecipientState } from '../../dtos/responses/bulk-send.response'
-import type { Friend, Next } from '../../models/bulk-send.model'
+import type { Friend, Image, Next } from '../../models/bulk-send.model'
 
 export default interface IBulkSendRepository {
   templates(): BulkTemplate[]
@@ -18,7 +18,9 @@ export default interface IBulkSendRepository {
   state(id: number): { accountId: string; state: BulkSendState; speed: Speed } | null
   // another of this account's runs that is going now
   runningOther(accountId: string, id?: number): boolean
-  create(accountId: string, name: string, recipients: { userId: string; text: string }[], speed?: Speed): number
+  create(accountId: string, name: string, recipients: { userId: string; text: string }[], speed?: Speed, images?: Image[]): number
+  // the photos sent with each of the run's texts
+  images(sendId: number): Image[]
   recipients(sendId: number): Recipient[]
   setState(id: number, state: BulkSendState, pauseReason?: string | null): void
   // the next one in line of a running run, else null

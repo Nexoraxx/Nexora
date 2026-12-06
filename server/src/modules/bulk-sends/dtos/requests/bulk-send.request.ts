@@ -1,5 +1,7 @@
 import { z } from 'zod'
 import { problemsIn } from '../../helpers/template.helper'
+import { MAX_IMAGES } from '../../constants/bulk-send.constant'
+import { SendAttachmentsRequest } from '../../../messages/dtos/requests/message.request'
 
 // as Zalo PC's message box: up to 2800 UTF-8 bytes, line breaks as \n. Unknown {{keys}} and filters are refused so a
 // customer never reads "{{nmae}}"
@@ -26,3 +28,9 @@ export const CreateBulkSendRequest = PreviewRequest.extend({
   speed: SpeedEnum.optional().default('normal'),
 })
 export type CreateBulkSendRequest = z.infer<typeof CreateBulkSendRequest>
+
+// the photos of a run, picked like the chat's (multipart "files" + "dims"); the rest of the run comes as "data" JSON
+export const BulkImagesRequest = z.object({
+  files: z.array(z.instanceof(File).refine((f) => f.type.startsWith('image/'), 'Chỉ gửi kèm được ảnh')).max(MAX_IMAGES, `Tối đa ${MAX_IMAGES} ảnh`),
+  dims: SendAttachmentsRequest.shape.dims,
+})

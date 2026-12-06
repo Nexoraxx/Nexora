@@ -8,6 +8,7 @@ import type { CreateBulkSendRequest, PreviewRequest, TemplateRequest } from '../
 import type { Preview } from '../../dtos/responses/bulk-send.response'
 import type IBulkSendRepository from '../../repositories/interfaces/bulk-send-repository'
 import type IBulkSendService from '../interfaces/bulk-send-service'
+import type { Image } from '../../models/bulk-send.model'
 import { SPEEDS, type Speed, MAX_FAILS, RESTARTED, NOT_FOUND, BUSY } from '../../constants/bulk-send.constant'
 import { notSent, describe } from '../../helpers/bulk-send.helper'
 import { missingIn, render, valuesOf } from '../../helpers/template.helper'
@@ -67,9 +68,9 @@ export default class BulkSendService implements IBulkSendService {
     return { items, missing }
   }
 
-  create(accountId: string, { name, body, userIds, speed }: CreateBulkSendRequest) {
+  create(accountId: string, { name, body, userIds, speed }: CreateBulkSendRequest, images: Image[] = []) {
     if (this.repo.runningOther(accountId)) throw new HTTPException(409, { message: BUSY })
-    const id = this.repo.create(accountId, name, this.fill(accountId, body, userIds).map(({ friend, text }) => ({ userId: friend.userId, text })), speed)
+    const id = this.repo.create(accountId, name, this.fill(accountId, body, userIds).map(({ friend, text }) => ({ userId: friend.userId, text })), speed, images)
     this.changed(accountId)
     void this.loop(id)
     return { id }
@@ -120,6 +121,7 @@ export default class BulkSendService implements IBulkSendService {
     this.looping.add(id)
     try {
       let fails = 0
+      const images = this.repo.images(id)
       for (;;) {
         const next = this.repo.next(id)
         if (!next) {
@@ -138,7 +140,16 @@ export default class BulkSendService implements IBulkSendService {
         }
         this.repo.mark(id, userId, 'sending')
         try {
-          const { msgId } = await this.messages.sendText(accountId, userId, { text })
+          // with photos: one message, the text as their caption (as the chat's attachments; refused in E2EE chats)
+          const msgId = images.length
+            ? (
+                await this.messages.sendAttachments(accountId, userId, {
+                  files: images.map((m) => new File([m.data], m.name)),
+                  text,
+                  dims: images.map((m) => (m.width && m.height ? { width: m.width, height: m.height } : null)),
+                })
+              ).msgIds[0]
+            : (await this.messages.sendText(accountId, userId, { text })).msgId
           this.repo.mark(id, userId, 'sent', { msgId, sentAt: Date.now() })
           fails = 0
         } catch (e) {

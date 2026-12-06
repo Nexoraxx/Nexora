@@ -12,3 +12,5 @@ export const MAX_FAILS = 3
 export const RESTARTED = 'Nexora đã khởi động lại giữa chừng'
 export const NOT_FOUND = 'Không tìm thấy đợt gửi'
 export const BUSY = 'Tài khoản này đang có một đợt gửi khác đang chạy'
+// photos per run, sent with every text
+export const MAX_IMAGES = 10
